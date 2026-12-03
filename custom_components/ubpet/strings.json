@@ -83,6 +83,21 @@
       },
       "last_mqtt_update": {
         "name": "Last MQTT update"
+      },
+      "cat_visits_today": {
+        "name": "Visits today"
+      },
+      "cat_visits_7d_avg": {
+        "name": "Visits 7-day average"
+      },
+      "cat_last_visit": {
+        "name": "Last visit"
+      },
+      "cat_last_visit_weight": {
+        "name": "Last visit weight"
+      },
+      "cat_last_visit_duration": {
+        "name": "Last visit duration"
       }
     },
     "binary_sensor": {

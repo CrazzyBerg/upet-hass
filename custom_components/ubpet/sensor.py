@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription, SensorStateClass
@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import UbpetDataUpdateCoordinator
+import homeassistant.util.dt as dt_util
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -192,6 +193,143 @@ CAT_SENSORS: tuple[UbpetSensorDescription, ...] = (
 )
 
 
+
+# --- Per-cat visit history, derived from the box/record/new records -----------
+# The per-cat profile counters (cat_visits / cat_cost_time) are a short-window
+# field that reads 0 on some firmwares. These sensors instead summarise the
+# visit records (eventType 3 = identified visit) the box keeps for ~8 days.
+EVENT_VISIT_IDENTIFIED = 3
+
+
+@dataclass(frozen=True, kw_only=True)
+class UbpetCatVisitSensorDescription(SensorEntityDescription):
+    value_fn: Callable[[list[dict[str, Any]]], Any]
+
+
+def _cat_visit_records(coordinator: "UbpetDataUpdateCoordinator", cat_id: str) -> list[dict[str, Any]]:
+    """Identified visit records for this cat, newest first."""
+    out: list[dict[str, Any]] = []
+    for item in coordinator.data.get("devices", {}).values():
+        for rec in item.get("cat_records") or []:
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("eventType") != EVENT_VISIT_IDENTIFIED:
+                continue
+            if str(rec.get("catInfoId")) != cat_id:
+                continue
+            out.append(rec)
+    out.sort(key=lambda r: r.get("eventTime") or 0, reverse=True)
+    return out
+
+
+def _rec_dt(rec: dict[str, Any]) -> datetime | None:
+    t = rec.get("eventTime")
+    if not isinstance(t, (int, float)):
+        return None
+    return datetime.fromtimestamp(t / 1000, tz=UTC)
+
+
+def _visits_today(recs: list[dict[str, Any]]) -> int:
+    today = dt_util.now().date()
+    return sum(1 for r in recs if (d := _rec_dt(r)) is not None and dt_util.as_local(d).date() == today)
+
+
+def _visits_7d_avg(recs: list[dict[str, Any]]) -> float:
+    since = dt_util.utcnow() - timedelta(days=7)
+    return round(sum(1 for r in recs if (d := _rec_dt(r)) is not None and d >= since) / 7, 1)
+
+
+def _last_visit_time(recs: list[dict[str, Any]]) -> datetime | None:
+    return _rec_dt(recs[0]) if recs else None
+
+
+def _last_weight(recs: list[dict[str, Any]]) -> Any:
+    return recs[0].get("weight") if recs else None
+
+
+def _last_duration(recs: list[dict[str, Any]]) -> Any:
+    return recs[0].get("costTime") if recs else None
+
+
+CAT_VISIT_SENSORS: tuple[UbpetCatVisitSensorDescription, ...] = (
+    UbpetCatVisitSensorDescription(
+        key="cat_visits_today",
+        icon="mdi:cat",
+        translation_key="cat_visits_today",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_visits_today,
+    ),
+    UbpetCatVisitSensorDescription(
+        key="cat_visits_7d_avg",
+        icon="mdi:chart-line",
+        translation_key="cat_visits_7d_avg",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_visits_7d_avg,
+    ),
+    UbpetCatVisitSensorDescription(
+        key="cat_last_visit",
+        icon="mdi:clock-outline",
+        translation_key="cat_last_visit",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_last_visit_time,
+    ),
+    UbpetCatVisitSensorDescription(
+        key="cat_last_visit_weight",
+        icon="mdi:scale",
+        translation_key="cat_last_visit_weight",
+        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+        device_class=SensorDeviceClass.WEIGHT,
+        value_fn=_last_weight,
+    ),
+    UbpetCatVisitSensorDescription(
+        key="cat_last_visit_duration",
+        icon="mdi:timer-outline",
+        translation_key="cat_last_visit_duration",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        device_class=SensorDeviceClass.DURATION,
+        value_fn=_last_duration,
+    ),
+)
+
+
+class UbpetCatVisitSensor(CoordinatorEntity[UbpetDataUpdateCoordinator], SensorEntity):
+    entity_description: UbpetCatVisitSensorDescription
+
+    def __init__(self, coordinator: UbpetDataUpdateCoordinator, entry_id: str, cat_id: str, description: UbpetCatVisitSensorDescription) -> None:
+        super().__init__(coordinator)
+        self._cat_id = cat_id
+        self.entity_description = description
+        self._attr_unique_id = f"{entry_id}_cat_{cat_id}_{description.key}"
+
+    def _cat_name(self) -> str | None:
+        for cat in self.coordinator.data.get("cats", []):
+            if str(cat.get("catInfoId")) == self._cat_id:
+                return cat.get("nickname")
+        return None
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"cat_{self._cat_id}")},
+            manufacturer="Airrobo / UBT",
+            name=self._cat_name() or f"Cat {self._cat_id}",
+        )
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.value_fn(_cat_visit_records(self.coordinator, self._cat_id))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        recs = _cat_visit_records(self.coordinator, self._cat_id)
+        if self.entity_description.key == "cat_last_visit" and recs:
+            last = recs[0]
+            return {"weight": last.get("weight"), "duration_s": last.get("costTime"), "record_id": last.get("recordId")}
+        if self.entity_description.key in ("cat_visits_today", "cat_visits_7d_avg"):
+            return {"records_in_history": len(recs)}
+        return None
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: UbpetDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SensorEntity] = []
@@ -202,6 +340,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         if cat_id is None:
             continue
         entities.extend(UbpetCatSensor(coordinator, entry.entry_id, str(cat_id), description) for description in CAT_SENSORS)
+        entities.extend(UbpetCatVisitSensor(coordinator, entry.entry_id, str(cat_id), description) for description in CAT_VISIT_SENSORS)
     async_add_entities(entities)
 
 
