@@ -361,7 +361,7 @@ class UbpetClient:
                 "box_use_times": _safe_dict_call(self.get_box_use_times, serial),
                 "deodorant": _safe_dict_call(self.get_deodorant_status, serial),
                 "online": _safe_dict_call(self.get_device_online, serial),
-                "cat_records": _safe_list_call(self.get_box_records, serial, 0, 1),
+                "cat_records": _safe_list_call(self.get_box_records, serial, 0, 40),
                 "device_records": _safe_list_call(self.get_box_records, serial, 1, 1),
             }
         return {
