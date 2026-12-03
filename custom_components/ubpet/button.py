@@ -162,7 +162,10 @@ class UbpetMqttCommandButton(CoordinatorEntity[UbpetDataUpdateCoordinator], Butt
         if service_id == "start_drop":
             return mode == "RAKING_UP" and state == "PAUSED"
         if service_id in {"start_clean_up", "start_flatten", "start_rise"}:
-            return state == "PENDING"
+            # Some firmwares report the idle/ready state as RUNNING (raw 1) with
+            # mode IDLE instead of PENDING (raw 0); accept either so the start
+            # buttons are usable on both.
+            return mode == "IDLE" or state == "PENDING"
         if service_id == "pause_clean_up":
             return mode == "CLEANING" and state == "RUNNING"
         if service_id == "resume_clean_up":
