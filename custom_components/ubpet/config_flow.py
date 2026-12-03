@@ -53,14 +53,31 @@ def _schema(
             selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
         ),
     }
-    if not DEFAULT_APP_KEY:
-        fields[vol.Required(CONF_APP_KEY, default=defaults.get(CONF_APP_KEY, ""))] = selector.TextSelector(
-            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
-        )
-    if not DEFAULT_APP_ID:
-        fields[vol.Required(CONF_APP_ID, default=defaults.get(CONF_APP_ID, ""))] = str
-    if not DEFAULT_PRODUCT:
-        fields[vol.Required(CONF_PRODUCT, default=defaults.get(CONF_PRODUCT, ""))] = str
+    # App credentials. Required when the integration ships without bundled
+    # defaults; otherwise optional overrides so other OEM variants of the app
+    # (a rebrand whose accounts live under a different App ID / "tenant", e.g.
+    # the "AIR PET" build, App ID 97001008x) can enter their own App ID, App Key
+    # and Product. Leave blank to use the bundled defaults.
+    app_key_field = (
+        vol.Optional(CONF_APP_KEY, default=defaults.get(CONF_APP_KEY, ""))
+        if DEFAULT_APP_KEY
+        else vol.Required(CONF_APP_KEY, default=defaults.get(CONF_APP_KEY, ""))
+    )
+    fields[app_key_field] = selector.TextSelector(
+        selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+    )
+    app_id_field = (
+        vol.Optional(CONF_APP_ID, default=defaults.get(CONF_APP_ID, ""))
+        if DEFAULT_APP_ID
+        else vol.Required(CONF_APP_ID, default=defaults.get(CONF_APP_ID, ""))
+    )
+    fields[app_id_field] = str
+    product_field = (
+        vol.Optional(CONF_PRODUCT, default=defaults.get(CONF_PRODUCT, ""))
+        if DEFAULT_PRODUCT
+        else vol.Required(CONF_PRODUCT, default=defaults.get(CONF_PRODUCT, ""))
+    )
+    fields[product_field] = str
     return vol.Schema(fields)
 
 
@@ -113,11 +130,11 @@ class UbpetConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 connection_data = {
                     **user_input,
                     CONF_COUNTRY: country,
-                    CONF_APP_KEY: DEFAULT_APP_KEY or user_input.get(CONF_APP_KEY),
-                    CONF_APP_ID: DEFAULT_APP_ID or user_input.get(CONF_APP_ID),
+                    CONF_APP_KEY: (user_input.get(CONF_APP_KEY) or "").strip() or DEFAULT_APP_KEY,
+                    CONF_APP_ID: (user_input.get(CONF_APP_ID) or "").strip() or DEFAULT_APP_ID,
                     CONF_AREA_CODE: country,
                     CONF_BASE_URL: base_url_for_country(country),
-                    CONF_PRODUCT: DEFAULT_PRODUCT or user_input.get(CONF_PRODUCT),
+                    CONF_PRODUCT: (user_input.get(CONF_PRODUCT) or "").strip() or DEFAULT_PRODUCT,
                     CONF_DEVICE_ID: uuid.uuid4().hex,
                 }
                 devices = await self.hass.async_add_executor_job(_validate_input, connection_data)
