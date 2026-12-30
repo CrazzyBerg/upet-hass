@@ -120,7 +120,10 @@ class UbpetDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.warning("UPET MQTT state poll loop was cancelled; restarting")
                 except Exception:
                     _LOGGER.exception("UPET MQTT state poll loop died; restarting")
-            self._mqtt_state_poll_task = self.hass.async_create_task(self._mqtt_state_poll_loop())
+            # This loop runs until unload; Home Assistant must not wait for it at startup.
+            self._mqtt_state_poll_task = self.hass.async_create_background_task(
+                self._mqtt_state_poll_loop(), "ubpet_mqtt_state_poll_loop"
+            )
 
     async def _mqtt_state_poll_loop(self) -> None:
         _LOGGER.info("Starting UPET MQTT state poll loop")
